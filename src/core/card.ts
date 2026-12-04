@@ -354,8 +354,8 @@ export function renderSvgCard(result: SpeedtestResult): string {
   const mono = "'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
   const sans = "Geist, system-ui, -apple-system, 'Segoe UI', sans-serif";
 
-  // The grade pill starts at x=630; at ~12.5 px per glyph the title has room for about 44.
-  const title = xmlEscape(svgTruncate(result.targetName, 44));
+  // The grade pill starts at x=610; at ~12.5 px per glyph the title has room for about 42.
+  const title = xmlEscape(svgTruncate(result.targetName, 42));
   const modelLine = xmlEscape(svgTruncate(result.model, 70));
   const tags = resultTags(result);
   const subtitle = xmlEscape(
@@ -371,31 +371,20 @@ export function renderSvgCard(result: SpeedtestResult): string {
       : 'No streaming: no TTFT or decode rate'
   );
 
-  const ttftVal = xmlEscape(typeof s.ttftMs === 'number' ? formatMs(s.ttftMs) : 'n/a');
-  const ttftSub = xmlEscape(typeof s.ttftMs === 'number' ? `Jitter ${formatMs(s.jitterMs)}` : 'buffered output');
   const upload = uploadCell(result);
-  const uploadSub = xmlEscape(
-    result.phases.upload && typeof s.uploadPromptTokens === 'number'
-      ? `${s.uploadPromptTokens} prompt tok`
-      : result.skipped.some((p) => p.phase === 'upload')
-        ? 'answer not verified'
-        : 'not run in this mode'
-  );
   const loop = toolLoopCell(result);
-  const loopSub = xmlEscape(
-    result.skipped.some((p) => p.phase === 'tool_loop')
-      ? 'tool probe failed'
-      : result.phases.tool_loop
-        ? 'tool probe verified'
-        : 'not run for this target'
-  );
   const gradeText = xmlEscape(formatGrade(result));
 
-  const tile = (x: number, heading: string, value: string, sub: string, fill = '#F8FAFC') => `
+  const tile = (x: number, heading: string, value: string, sub: string, fill = '#F8FAFC') => {
+    const cleanVal = svgTruncate(value, 16);
+    const valSize = cleanVal.length > 11 ? 15 : cleanVal.length > 9 ? 17 : 20;
+    const cleanSub = svgTruncate(sub, 22);
+    return `
   <rect x="${x}" y="280" width="168" height="112" rx="6" fill="#0a0a0a" stroke="#2e2e2e"/>
   <text x="${x + 16}" y="308" fill="#94A3B8" font-family="${mono}" font-size="11" font-weight="700">${heading}</text>
-  <text x="${x + 16}" y="346" fill="${fill}" font-family="${mono}" font-size="20" font-weight="700">${value}</text>
-  <text x="${x + 16}" y="374" fill="#64748B" font-family="${mono}" font-size="11">${sub}</text>`;
+  <text x="${x + 16}" y="346" fill="${fill}" font-family="${mono}" font-size="${valSize}" font-weight="700">${xmlEscape(cleanVal)}</text>
+  <text x="${x + 16}" y="374" fill="#64748B" font-family="${mono}" font-size="11">${xmlEscape(cleanSub)}</text>`;
+  };
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="800" height="440" viewBox="0 0 800 440">
@@ -432,10 +421,10 @@ export function renderSvgCard(result: SpeedtestResult): string {
   <text x="${cx}" y="216" text-anchor="middle" fill="#9CA3AF" font-family="${sans}" font-size="14" font-weight="600">${rateLabel}</text>
   <text x="${cx}" y="242" text-anchor="middle" fill="#6B7280" font-family="${mono}" font-size="12">${underGauge}</text>
   <text x="${cx}" y="262" text-anchor="middle" fill="#4B5563" font-family="${mono}" font-size="10">normalized tokens: one local estimator for every target · krutrimmulyankan.in/speedtest</text>
-${tile(40, 'PING (TTFT)', ttftVal, ttftSub)}
-${tile(224, 'DOWNLOAD', xmlEscape(formatTps(s.rankTps)), `${s.downloadOutputTokens} tok output`, accent)}
-${tile(408, 'UPLOAD', xmlEscape(upload.value), uploadSub)}
-${tile(592, 'AGENT LOOP', xmlEscape(loop.value), loopSub)}
+${tile(40, 'PING (TTFT)', typeof s.ttftMs === 'number' ? formatMs(s.ttftMs) : 'n/a', typeof s.ttftMs === 'number' ? `Jitter ${formatMs(s.jitterMs)}` : 'buffered output')}
+${tile(224, 'DOWNLOAD', formatTps(s.rankTps), `${s.downloadOutputTokens} tok output`, accent)}
+${tile(408, 'UPLOAD', upload.value, result.phases.upload && typeof s.uploadPromptTokens === 'number' ? `${s.uploadPromptTokens} prompt tok` : result.skipped.some((p) => p.phase === 'upload') ? 'answer not verified' : 'not run in this mode')}
+${tile(592, 'AGENT LOOP', loop.value, result.skipped.some((p) => p.phase === 'tool_loop') ? 'tool probe failed' : result.phases.tool_loop ? 'tool probe verified' : 'not run for this target')}
 </svg>
 `;
 }

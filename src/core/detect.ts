@@ -17,10 +17,32 @@ import type { AuthState, TargetInfo } from '../types.js';
 import { executableNames, IS_WINDOWS, killTree, spawnTarget } from './platform.js';
 
 export const MISE_WHICH_TIMEOUT_MS = 2000;
-export const VERSION_PROBE_TIMEOUT_MS = 2000;
-export const CAPABILITY_PROBE_TIMEOUT_MS = 3000;
-export const AUTH_PROBE_TIMEOUT_MS = 3000;
+export const VERSION_PROBE_TIMEOUT_MS = 3000;
+export const CAPABILITY_PROBE_TIMEOUT_MS = 5000;
+export const AUTH_PROBE_TIMEOUT_MS = 5000;
 const LOCAL_HTTP_TIMEOUT_MS = 450;
+/**
+ * Cap simultaneous CLI probe subprocesses so machines with a dozen installed Node/Bun CLIs do
+ * not thrash CPU and push 0.5s auth/help probes past their timeouts.
+ */
+const MAX_CONCURRENT_PROBES = 8;
+
+let activeProbes = 0;
+const probeWaiters: Array<() => void> = [];
+
+async function withProbeSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (activeProbes >= MAX_CONCURRENT_PROBES) {
+    await new Promise<void>((resolve) => probeWaiters.push(resolve));
+  }
+  activeProbes += 1;
+  try {
+    return await fn();
+  } finally {
+    activeProbes -= 1;
+    const next = probeWaiters.shift();
+    if (next) next();
+  }
+}
 
 export function buildSafeEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
@@ -281,7 +303,7 @@ export function describeMissingBinary(resolution: BinaryResolution): string {
 const ANSI_RE = /\u001b\[[0-?]*[ -/]*[@-~]/g;
 
 async function probeVersion(binaryPath: string, timeoutMs = VERSION_PROBE_TIMEOUT_MS): Promise<string | undefined> {
-  const result = await runCapture(binaryPath, ['--version'], { timeoutMs });
+  const result = await withProbeSlot(() => runCapture(binaryPath, ['--version'], { timeoutMs }));
   if (result.failed || result.timedOut) return undefined;
   const line = (result.stdout || result.stderr)
     .replace(ANSI_RE, '')
@@ -316,15 +338,17 @@ export function probeCapability(
   const key = `${entry.id}\u0000${binaryPath}`;
   let pending = capabilityCache.get(key);
   if (!pending) {
-    pending = runCapture(binaryPath, probe.args, { timeoutMs }).then((result) => {
+    pending = withProbeSlot(() => runCapture(binaryPath, probe.args, { timeoutMs })).then((result) => {
       const helpText = `${result.stdout}\n${result.stderr}`.replace(ANSI_RE, '');
       const missing = probe.requires.filter((needle) => !helpText.includes(needle));
-      return {
+      const outcome: CapabilityResult = {
         ok: !result.failed && !result.timedOut && missing.length === 0,
         missing,
         helpText,
         timedOut: result.timedOut,
       };
+      if (result.timedOut) capabilityCache.delete(key);
+      return outcome;
     });
     capabilityCache.set(key, pending);
   }
@@ -343,13 +367,28 @@ export function describeUnsupported(entry: HarnessEntry, capability?: Capability
 async function probeAuth(
   entry: HarnessEntry,
   binaryPath: string,
-  timeoutMs = AUTH_PROBE_TIMEOUT_MS
+  timeoutMs = AUTH_PROBE_TIMEOUT_MS,
+  env?: NodeJS.ProcessEnv
 ): Promise<AuthState> {
-  if (!entry.auth) return 'unknown';
-  const result = await runCapture(binaryPath, entry.auth.args, { timeoutMs });
+  const authProbe = entry.auth;
+  if (!authProbe) return 'unknown';
+  const effectiveEnv = env ?? process.env;
+  if ('checkLocal' in authProbe) {
+    // Only fall back to os.homedir() when no isolated env was supplied by the caller.
+    const homeDir = effectiveEnv.HOME || effectiveEnv.USERPROFILE || (env === undefined ? os.homedir() : '');
+    try {
+      return await authProbe.checkLocal({ env: effectiveEnv, homeDir });
+    } catch {
+      return 'unknown';
+    }
+  }
+  const result = await withProbeSlot(() => runCapture(binaryPath, authProbe.args, { timeoutMs, env }));
   if (result.failed || result.timedOut) return 'unknown';
   try {
-    return entry.auth.interpret({ stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode });
+    return authProbe.interpret(
+      { stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode },
+      effectiveEnv
+    );
   } catch {
     return 'unknown';
   }
@@ -417,10 +456,19 @@ export async function inspectHarness(entry: HarnessEntry, options: DetectOptions
   }
 
   const binaryPath = found.path;
-  const [version, capability, authState] = await Promise.all([
-    probeVersion(binaryPath, options.probeTimeoutMs),
+  // Run instant local auth checks before spawning subprocesses so logged-out CLIs skip --version.
+  const localAuthState =
+    entry.auth && 'checkLocal' in entry.auth
+      ? await probeAuth(entry, binaryPath, options.probeTimeoutMs, options.env)
+      : undefined;
+  const [authState, capability, version] = await Promise.all([
+    localAuthState !== undefined
+      ? Promise.resolve(localAuthState)
+      : probeAuth(entry, binaryPath, options.probeTimeoutMs, options.env),
     probeCapability(entry, binaryPath, options.probeTimeoutMs),
-    probeAuth(entry, binaryPath, options.probeTimeoutMs),
+    localAuthState === 'logged_out'
+      ? Promise.resolve(undefined)
+      : probeVersion(binaryPath, options.probeTimeoutMs),
   ]);
   const installed = { ...base, available: true, version, binaryPath, shimPath: found.shimPath };
 

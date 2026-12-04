@@ -51,7 +51,7 @@ import {
   type TargetInfo,
 } from './types.js';
 
-const VERSION = '0.10.1';
+import { VERSION } from './version.js';
 
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;
@@ -81,7 +81,7 @@ USAGE
   speedtest menubar install         Menu-bar item (macOS) or tray (Windows)
   speedtest menu [--swiftbar]       Agents and last results, as data
 
-  Every test sends real prompts and spend real model tokens.
+  Every test sends real prompts and spends real model tokens.
 
 TARGETS (-t)
 ${targetsHelpLines(78).join('\n')}
@@ -709,10 +709,19 @@ function runUpdate(): number {
           ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', '& ([scriptblock]::Create((irm ($env:SPEEDTEST_UPDATE_BASE + "/install.ps1"))))'],
           { stdio: 'inherit', env: { ...env, SPEEDTEST_UPDATE_BASE: base } }
         )
-      : spawnSync('sh', ['-c', 's=$(curl -fsSL "$1/install.sh") || exit 1; printf "%s\\n" "$s" | sh', 'sh', base], {
-          stdio: 'inherit',
-          env,
-        });
+      : spawnSync(
+          'sh',
+          [
+            '-c',
+            'if command -v curl >/dev/null 2>&1; then s=$(curl -fsSL "$1/install.sh"); elif command -v wget >/dev/null 2>&1; then s=$(wget -qO- "$1/install.sh"); else exit 1; fi || exit 1; printf "%s\\n" "$s" | sh',
+            'sh',
+            base,
+          ],
+          {
+            stdio: 'inherit',
+            env,
+          }
+        );
   if (res.status === 0) return EXIT_OK;
   printError('update failed. You can also re-run the install command from the website.');
   return 1;

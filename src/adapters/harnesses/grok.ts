@@ -105,6 +105,7 @@ export function createGrokEventParser(): (ev: unknown) => AdapterStreamChunk[] {
         chunks.push({ kind: 'text', text: finalText });
       }
       const usage = asRecord(ev.usage);
+      const outputDetails = asRecord(usage?.output_tokens_details);
       chunks.push({
         kind: 'terminal',
         inputTokens: sumCounts(
@@ -114,6 +115,7 @@ export function createGrokEventParser(): (ev: unknown) => AdapterStreamChunk[] {
         ),
         cachedInputTokens: asCount(usage?.cache_read_input_tokens),
         outputTokens: asCount(usage?.output_tokens),
+        reasoningTokens: asCount(outputDetails?.reasoning_tokens),
         apiDurationMs: asCount(ev.duration_api_ms),
         costUsd: asCount(ev.total_cost_usd),
       });
@@ -159,6 +161,9 @@ export function createGrokAdapter(binaryPath = 'grok'): SpeedtestAdapter {
           req,
           createParser: createGrokEventParser,
           buildArgs: () => buildGrokArgs(req),
+          // grok does not emit its init line until the model stream starts, which can exceed 30s
+          // on slow starts or MCP boot; let the phase timeout govern it instead.
+          firstByteTimeoutMs: false,
         }),
         req.asConfigured ? [] : [GROK_LEAN_NOTE]
       );

@@ -31,6 +31,10 @@ const ANSI_RE = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b
 const PARTIAL_ANSI_RE = /\u001b(?:\[[0-?]*[ -/]*|\][^\u0007\u001b]*\u001b?)?$/;
 
 /** Strips escape sequences from a stream of chunks, holding back a sequence split across two chunks. */
+// Unmistakable interactive browser/device login prompts printed to stdout (e.g. Amp when logged out).
+const INTERACTIVE_LOGIN_RE =
+  /no api key found\.\s*starting login flow|waiting for confirmation in the browser|to log in, visit:\s*https?:\/\//i;
+
 export class AnsiStripper {
   private carry = '';
 
@@ -87,11 +91,19 @@ export function createTextStreamAdapter(options: TextStreamAdapterOptions): Spee
       const args = options.buildArgs({ prompt: req.prompt, model: req.model, has });
       const stripper = options.stripAnsi ? new AnsiStripper() : undefined;
       let sawText = false;
+      let prefix = '';
 
       const emit = (raw: string): AdapterStreamChunk | undefined => {
         let text = stripper ? stripper.push(raw) : raw;
         if (!sawText) text = text.trimStart();
         if (!text) return undefined;
+        if (prefix.length < 512) {
+          prefix += text;
+          if (INTERACTIVE_LOGIN_RE.test(prefix)) {
+            const firstLine = prefix.split(/\r?\n/, 1)[0]?.trim() || 'authentication required';
+            throw new TargetFailedError(`${options.id}: ${firstLine}`, { kind: 'auth' });
+          }
+        }
         sawText = true;
         return { kind: 'text', text };
       };

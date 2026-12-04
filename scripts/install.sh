@@ -50,6 +50,7 @@ find_node() {
   for dir in \
     "$HOME/.local/share/mise/installs/node/latest/bin" \
     "$HOME/.volta/bin" \
+    "$HOME"/.nvm/versions/node/*/bin \
     "/opt/homebrew/bin" \
     "/usr/local/bin"; do
     if [ -x "$dir/node" ]; then

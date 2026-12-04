@@ -1,4 +1,5 @@
 import type { SpeedtestResult, TargetInfo } from '../types.js';
+import { SLOW_START_MS } from './metrics.js';
 
 /** What a menu-bar or tray front end needs: the agent CLIs on this machine and their last result. */
 export interface MenuAgent {
@@ -29,8 +30,6 @@ export interface MenuModel {
   /** Installed agent CLIs that cannot be tested yet. */
   unsupported: Array<{ id: string; name: string; reason: string }>;
 }
-
-const SLOW_START_MS = 30_000;
 
 export function buildMenuModel(
   targets: TargetInfo[],
@@ -70,8 +69,8 @@ export function buildMenuModel(
         : undefined,
     });
   }
-  // Fastest first; slow starts and targets with no live stream after them; untested ones last.
-  const group = (a: MenuAgent) => (!a.last ? 2 : a.last.slowStart || a.last.buffered ? 1 : 0);
+  // Fastest first; slow starts after them, then targets with no live stream; untested ones last.
+  const group = (a: MenuAgent) => (!a.last ? 3 : a.last.buffered ? 2 : a.last.slowStart ? 1 : 0);
   agents.sort((a, b) => group(a) - group(b) || (b.last?.tps ?? 0) - (a.last?.tps ?? 0));
   return { schemaVersion: 1, version: options.version, command: options.command, agents, unsupported };
 }

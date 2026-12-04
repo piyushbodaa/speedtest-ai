@@ -1,6 +1,6 @@
 {
   "name": "speedtest-ai",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "description": "Live speedometer CLI and streaming benchmark engine for AI models and agent harnesses.",
   "type": "module",
   "bin": {

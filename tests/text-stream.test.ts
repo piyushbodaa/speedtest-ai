@@ -155,6 +155,22 @@ describe('generic text-stream adapter', () => {
     expect(error.kind).toBe('not_found');
   });
 
+  it('aborts immediately as auth failure on an interactive browser login prompt', async () => {
+    const bin = script(
+      'fake-amp',
+      'echo "No API key found. Starting login flow..."; echo "Waiting for confirmation in the browser..."; sleep 30'
+    );
+    const adapter = createTextStreamAdapter({ id: 'amp', name: 'Amp', binaryPath: bin, buildArgs: () => [] });
+
+    const started = Date.now();
+    const error = await collect(adapter).catch((e) => e);
+
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(isTargetFailedError(error)).toBe(true);
+    expect(error.kind).toBe('auth');
+    expect(error.message).toContain('Starting login flow');
+  });
+
   it('stops the CLI and throws the interrupt when the run is aborted', async () => {
     const bin = script('fake', 'printf "started"; sleep 30');
     const adapter = createTextStreamAdapter({ id: 'fake', name: 'Fake', binaryPath: bin, buildArgs: () => [] });
@@ -214,7 +230,7 @@ describe('experimental catalog entries', () => {
   });
 
   it('never passes a flag that approves tool use or skips permissions', async () => {
-    for (const entry of HARNESS_CATALOG.filter((e) => e.tier === 'experimental' && e.create)) {
+    for (const entry of HARNESS_CATALOG.filter((e) => e.parser === 'plain-text' && e.create)) {
       const args = await argv(entry.id, undefined, '--yolo --force --allow-all-tools --dangerously-skip-permissions');
       expect(args.join(' ')).not.toMatch(/yolo|force|allow-all|skip-permissions|trust-all|auto/);
     }

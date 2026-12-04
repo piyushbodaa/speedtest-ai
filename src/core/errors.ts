@@ -93,11 +93,11 @@ export function abortErrorFromSignal(signal: AbortSignal): PhaseTimeoutError | I
 }
 
 const AUTH_RE =
-  /not logged in|please (?:log ?in|sign ?in|run .{0,24}login)|login required|logged out|unauthori[sz]ed|\b401\b|invalid (?:api|x-api)[ -]?key|missing api key|authentication (?:failed|error|required)|oauth token (?:has )?expired|token (?:has )?expired/i;
+  /not logged in|please (?:log ?in|sign ?in|run .{0,24}login)|login required|logged out|unauthori[sz]ed|\b401\b|invalid (?:api|x-api)[ -]?key|(?:missing|no) api key|authentication (?:failed|error|required)|oauth token (?:has )?expired|token (?:has )?expired|no auth type (?:is )?selected|no providers? configured|use \/login to log ?in|log into a provider|missing_credential|starting login flow|waiting for confirmation in the browser/i;
 const RATE_LIMIT_RE =
   /rate[ -]?limit|\b429\b|too many requests|usage limit|quota (?:exceeded|exhausted)|out of credits|insufficient credits/i;
 const MODEL_RE =
-  /issue with the selected model|model [`'"]?[\w.:\/-]+[`'"]? (?:does not exist|is not supported|not found|is not available)|does not exist or you lack access|invalid model|unknown model|couldn't set model|model is not supported/i;
+  /issue with the selected model|model [`'"]?[\w.:\/-]+[`'"]? (?:does not exist|is not supported|not found|is not available)|model unavailable|does not exist or you lack access|invalid model|unknown model|couldn't set model|model is not supported/i;
 const NOT_FOUND_RE = /\bENOENT\b|command not found|no such file or directory/i;
 
 /** Narrow, conservative classification of a failure message or stderr tail. */

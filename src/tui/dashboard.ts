@@ -10,7 +10,7 @@ import {
 } from '../core/card.js';
 import { isInterruptedError, isPhaseTimeoutError, isTargetFailedError } from '../core/errors.js';
 import { compareWithHistory, loadHistory } from '../core/history.js';
-import { compareResultsByRank } from '../core/metrics.js';
+import { compareResultsByRank, isSlowStart } from '../core/metrics.js';
 import type {
   FailureKind,
   HistoricalDelta,
@@ -539,13 +539,16 @@ export function renderCompareTable(results: SpeedtestResult[], options: Leaderbo
       { header: 'E2E', values: rows.map((r) => r.e2e), align: 'right' },
     ];
     if (barWidth > 0) {
+      const muted = (row: number) =>
+        summaryOf(row).rankMetric !== 'decode' || isSlowStart(rows[row].result);
       columns.push({
         header: '',
-        values: rows.map((r) => {
+        values: rows.map((r, row) => {
           const filled = Math.max(1, Math.round((r.result.summary.rankTps / maxTps) * barWidth));
-          return '█'.repeat(filled) + ' '.repeat(barWidth - filled);
+          const ch = muted(row) ? '▒' : '█';
+          return ch.repeat(filled) + ' '.repeat(barWidth - filled);
         }),
-        paint: (t, row) => colorByTps(summaryOf(row).rankTps, t),
+        paint: (t, row) => (muted(row) ? c.gray(t) : colorByTps(summaryOf(row).rankTps, t)),
       });
     }
     columns.push({

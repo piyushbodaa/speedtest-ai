@@ -5,7 +5,7 @@ import {
   resolveBinary,
   type BinaryResolution,
 } from '../core/detect.js';
-import { TargetFailedError } from '../core/errors.js';
+import { isTargetFailedError, TargetFailedError } from '../core/errors.js';
 import type { SpeedtestAdapter, SupportTier, TargetInfo } from '../types.js';
 import {
   findHarnessEntry,
@@ -196,7 +196,7 @@ export async function resolveAdapter(opts: ResolveTargetOptions): Promise<Resolv
     try {
       return await resolveHarness(harness, opts, model);
     } catch (err) {
-      if (id === 'gemini' && err instanceof TargetFailedError && err.kind === 'not_found') {
+      if (id === 'gemini' && isTargetFailedError(err) && err.kind === 'not_found') {
         throw new TargetFailedError(`${err.message}. For the Gemini API use -t gemini-api[:model].`, {
           kind: 'not_found',
         });

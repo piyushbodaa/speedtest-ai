@@ -27,10 +27,17 @@ const BRAND_RGB: Record<string, Rgb> = {
   gemini: [138, 180, 248],
   qwen: [97, 92, 237],
   opencode: [250, 178, 131],
+  kilo: [245, 158, 11],
   copilot: [137, 87, 229],
   'cursor-agent': [237, 237, 237],
   amp: [243, 78, 63],
+  crush: [244, 114, 182],
+  pi: [56, 189, 248],
+  omp: [56, 189, 248],
+  'kiro-cli': [168, 85, 247],
   goose: [255, 165, 0],
+  droid: [34, 197, 94],
+  dsh: [77, 107, 254],
 };
 
 export function brandRgb(targetId: string | undefined): Rgb | undefined {

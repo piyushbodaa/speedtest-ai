@@ -1,5 +1,7 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { stripJsonComments } from '../src/adapters/auth.js';
 import {
   explainAllSkips,
   findHarnessEntry,
@@ -154,7 +156,7 @@ describe('capability and auth probes', () => {
       fakeCliScript({ version: 'gemini 9.9.9', help: 'Usage: gemini\n  -p, --prompt  Prompt\n  -m, --model  Model' })
     );
 
-    const info = await inspectHarness(gemini(), { pathEnv: machine.realDir });
+    const info = await inspectHarness(gemini(), { pathEnv: machine.realDir, env: { GEMINI_API_KEY: 'test-key' } });
 
     expect(info).toMatchObject({
       id: 'gemini',
@@ -170,7 +172,7 @@ describe('capability and auth probes', () => {
   it('lists a CLI whose help lacks a required flag as installed but not supported', async () => {
     machine.addScript(machine.realDir, 'gemini', fakeCliScript({ help: 'Usage: gemini [query]\n  --model  Model' }));
 
-    const info = await inspectHarness(gemini(), { pathEnv: machine.realDir });
+    const info = await inspectHarness(gemini(), { pathEnv: machine.realDir, env: { GEMINI_API_KEY: 'test-key' } });
 
     expect(info).toMatchObject({ available: true, runnable: false, state: 'unsupported' });
     expect(info.reason).toContain('--prompt');
@@ -214,6 +216,148 @@ describe('capability and auth probes', () => {
     expect(claude.reason).toContain('claude auth login');
     expect(codex).toMatchObject({ runnable: true, authState: 'logged_out', loginHint: 'codex login' });
     expect(grok).toMatchObject({ runnable: true, authState: 'unknown', state: 'ready' });
+  });
+
+  it('detects logged-out and ready states from verified free auth probes', async () => {
+    machine.addScript(
+      machine.realDir,
+      'grok',
+      'if [ "$1" = "whoami" ]; then echo "Not logged in"; exit 0; fi\necho "grok 2.0.9"'
+    );
+    machine.addScript(
+      machine.realDir,
+      'cursor-agent',
+      'if [ "$1" = "status" ]; then echo "Not logged in"; exit 0; fi\nif [ "$1" = "--help" ]; then echo "--print --output-format --model"; exit 0; fi\necho "2026.12"'
+    );
+    machine.addScript(
+      machine.realDir,
+      'amp',
+      'if [ "$1" = "account" ]; then echo "No saved accounts."; exit 0; fi\nif [ "$1" = "--help" ]; then echo "--execute --model"; exit 0; fi\necho "0.0.1"'
+    );
+    machine.addScript(
+      machine.realDir,
+      'pi',
+      'if [ "$1" = "--list-models" ]; then echo "No models available. Use /login to log into a provider."; exit 0; fi\nif [ "$1" = "--help" ]; then echo "--print --no-session --model"; exit 0; fi\necho "1.8.0"'
+    );
+
+    const [grok, cursor, cursorWithKey, amp, pi] = await Promise.all([
+      inspectHarness(findHarnessEntry('grok')!, { pathEnv: machine.realDir, env: {} }),
+      inspectHarness(findHarnessEntry('cursor-agent')!, { pathEnv: machine.realDir, env: {} }),
+      inspectHarness(findHarnessEntry('cursor-agent')!, {
+        pathEnv: machine.realDir,
+        env: { CURSOR_API_KEY: 'sk-test' },
+      }),
+      inspectHarness(findHarnessEntry('amp')!, { pathEnv: machine.realDir, env: {} }),
+      inspectHarness(findHarnessEntry('pi')!, { pathEnv: machine.realDir, env: {} }),
+    ]);
+
+    expect(grok).toMatchObject({ runnable: true, authState: 'logged_out', state: 'logged_out', loginHint: 'grok login' });
+    expect(cursor).toMatchObject({ runnable: true, authState: 'logged_out', state: 'logged_out', loginHint: 'cursor-agent login' });
+    expect(cursorWithKey).toMatchObject({ runnable: true, authState: 'unknown', state: 'ready' });
+    expect(amp).toMatchObject({ runnable: true, authState: 'logged_out', state: 'logged_out', loginHint: 'amp login' });
+    expect(pi).toMatchObject({ runnable: true, authState: 'logged_out', state: 'logged_out', loginHint: 'pi, then /login' });
+
+    // Amp with AMP_API_KEY override prints `* AMP_API_KEY` above "No saved accounts." and must be ready.
+    machine.addScript(
+      machine.realDir,
+      'amp',
+      'if [ "$1" = "account" ]; then printf "* AMP_API_KEY (environment override)\\nNo saved accounts.\\n"; exit 0; fi\nif [ "$1" = "--help" ]; then echo "--execute --model"; exit 0; fi\necho "0.0.1"'
+    );
+    const ampReady = await inspectHarness(findHarnessEntry('amp')!, { pathEnv: machine.realDir, env: {} });
+    expect(ampReady).toMatchObject({ runnable: true, authState: 'ready', state: 'ready' });
+  });
+
+  it('detects logged-out vs configured local credentials for qwen, crush, dsh, muse, copilot, gemini, goose, omp, kiro-cli', async () => {
+    const fakeHome = path.join(machine.root, 'home');
+    fs.mkdirSync(fakeHome, { recursive: true });
+
+    machine.addScript(machine.realDir, 'qwen', fakeCliScript({ help: '--prompt --model', version: '0.29.4' }));
+    machine.addScript(machine.realDir, 'crush', fakeCliScript({ help: '--quiet --model', version: '0.1.0' }));
+    machine.addScript(machine.realDir, 'dsh', fakeCliScript({ help: '--json', version: '0.2.2' }));
+    machine.addScript(machine.realDir, 'muse', fakeCliScript({ version: '1.4.25' }));
+    machine.addScript(machine.realDir, 'copilot', fakeCliScript({ help: '--prompt', version: '1.0.120' }));
+    machine.addScript(machine.realDir, 'gemini', fakeCliScript({ help: '--prompt --model', version: '0.9.0' }));
+    machine.addScript(machine.realDir, 'goose', fakeCliScript({ help: '--text --no-session', version: '1.0.0' }));
+    machine.addScript(
+      machine.realDir,
+      'omp',
+      'if [ "$1" = "--list-models" ]; then echo "No models available"; exit 0; fi\nif [ "$1" = "--help" ]; then echo "--print --no-session --model"; exit 0; fi\necho "1.0.0"'
+    );
+    machine.addScript(
+      machine.realDir,
+      'kiro-cli',
+      'if [ "$1" = "whoami" ]; then echo "Not logged in"; exit 1; fi\nif [ "$1" = "chat" ]; then echo "--no-interactive --model"; exit 0; fi\necho "1.0.0"'
+    );
+
+    // Seed empty / non-auth files like Omarchy defaults: Qwen hooks-only settings, Crush catalog-only files.
+    fs.mkdirSync(path.join(fakeHome, '.qwen'), { recursive: true });
+    fs.writeFileSync(path.join(fakeHome, '.qwen', 'settings.json'), JSON.stringify({ hooks: {}, $version: 4 }));
+    fs.mkdirSync(path.join(fakeHome, '.local', 'share', 'crush'), { recursive: true });
+    fs.writeFileSync(path.join(fakeHome, '.local', 'share', 'crush', 'providers.json'), '[{"id":"openai"}]');
+    fs.mkdirSync(path.join(fakeHome, '.dsh', 'profiles', 'headless'), { recursive: true });
+
+    const cleanEnv = { HOME: fakeHome };
+    const loggedOutIds = ['qwen', 'crush', 'dsh', 'muse', 'copilot', 'gemini', 'goose', 'omp', 'kiro-cli'];
+    const initial = await Promise.all(
+      loggedOutIds.map((id) => inspectHarness(findHarnessEntry(id)!, { pathEnv: machine.realDir, env: cleanEnv }))
+    );
+    for (const info of initial) {
+      expect(info.state, `${info.id} should be logged_out`).toBe('logged_out');
+      expect(info.authState, `${info.id} authState`).toBe('logged_out');
+    }
+    expect(selectAllTargets(initial)).toEqual([]);
+    expect(explainAllSkips(initial).map((s) => s.id)).toEqual(loggedOutIds);
+
+    // Configure local credentials for each local-checked CLI and confirm they flip to ready.
+    fs.writeFileSync(
+      path.join(fakeHome, '.qwen', 'settings.json'),
+      JSON.stringify({ security: { auth: { selectedType: 'openai' } } })
+    );
+    fs.mkdirSync(path.join(fakeHome, '.config', 'crush'), { recursive: true });
+    fs.writeFileSync(
+      path.join(fakeHome, '.config', 'crush', 'crush.json'),
+      JSON.stringify({ providers: { openai: { api_key: 'sk-test' } } })
+    );
+    fs.writeFileSync(path.join(fakeHome, '.dsh', '.env'), 'DEEPSEEK_API_KEY=sk-ds-test\n');
+    fs.mkdirSync(path.join(fakeHome, '.config', 'muse'), { recursive: true });
+    fs.writeFileSync(
+      path.join(fakeHome, '.config', 'muse', 'auth.json'),
+      JSON.stringify({ schema_version: 1, providers: { meta: { access_token: 'tok-test' } } })
+    );
+    fs.mkdirSync(path.join(fakeHome, '.copilot'), { recursive: true });
+    fs.writeFileSync(
+      path.join(fakeHome, '.copilot', 'config.json'),
+      '// User settings belong in settings.json.\n{"loggedInUsers":[{"host":"https://github.com","login":"octo"}]}\n'
+    );
+    fs.mkdirSync(path.join(fakeHome, '.gemini'), { recursive: true });
+    fs.writeFileSync(path.join(fakeHome, '.gemini', 'oauth_creds.json'), JSON.stringify({ access_token: 'tok' }));
+    fs.mkdirSync(path.join(fakeHome, '.config', 'goose'), { recursive: true });
+    fs.writeFileSync(path.join(fakeHome, '.config', 'goose', 'config.yaml'), 'active_provider: anthropic\n');
+
+    const localIds = ['qwen', 'crush', 'dsh', 'muse', 'copilot', 'gemini', 'goose'];
+    const ready = await Promise.all(
+      localIds.map((id) => inspectHarness(findHarnessEntry(id)!, { pathEnv: machine.realDir, env: cleanEnv }))
+    );
+    for (const info of ready) {
+      expect(info.state, `${info.id} should be ready`).toBe('ready');
+      expect(info.authState, `${info.id} authState`).toBe('ready');
+    }
+    expect(selectAllTargets(ready).map((t) => t.id)).toEqual(localIds);
+
+    // Copilot also stays runnable when gh CLI is logged in even without ~/.copilot/config.json.
+    const ghOnlyHome = path.join(machine.root, 'gh-only');
+    fs.mkdirSync(path.join(ghOnlyHome, '.config', 'gh'), { recursive: true });
+    fs.writeFileSync(path.join(ghOnlyHome, '.config', 'gh', 'hosts.yml'), 'github.com:\n    user: octo\n');
+    const copilotViaGh = await inspectHarness(findHarnessEntry('copilot')!, {
+      pathEnv: machine.realDir,
+      env: { HOME: ghOnlyHome },
+    });
+    expect(copilotViaGh).toMatchObject({ state: 'ready', authState: 'unknown' });
+
+    // stripJsonComments preserves URLs inside strings while removing line & block comments.
+    expect(JSON.parse(stripJsonComments('// head\n{"url":"https://github.com/*ok*/"/*tail*/}\n'))).toEqual({
+      url: 'https://github.com/*ok*/',
+    });
   });
 
   it('reports auth as unknown when the status output is not understood', async () => {
@@ -289,7 +433,7 @@ describe('detectTargets', () => {
       if (target.binaryPath) expect(target.binaryPath).not.toMatch(/\/mise\/(shims|command-wrappers)\//);
       if (target.runnable) expect(target.available).toBe(true);
     }
-  });
+  }, 10_000);
 });
 
 function target(partial: Partial<TargetInfo> & { id: string }): TargetInfo {
@@ -363,6 +507,7 @@ describe('catalog', () => {
       'agy',
       'grok',
       'muse',
+      'copilot',
     ]);
   });
 

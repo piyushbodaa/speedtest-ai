@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  AGY_LEAN_NOTE,
+  applyAgyEffortLabel,
   buildAgyArgs,
   createAgyAdapter,
   createAgyEventParser,
@@ -107,7 +109,7 @@ describe('agy event parser (real captures)', () => {
 });
 
 describe('agy arguments', () => {
-  it('keeps the configured model and never skips permissions for text phases', () => {
+  it('keeps the configured model, lowers reasoning effort in lean mode, and never skips permissions for text phases', () => {
     const args = buildAgyArgs(makeRequest({ prompt: 'hello', timeoutMs: 120_000 }));
     expect(args).toEqual([
       '-p',
@@ -115,9 +117,12 @@ describe('agy arguments', () => {
       '--output-format',
       'stream-json',
       '--disable-slash-commands',
+      '--effort',
+      'low',
       '--print-timeout',
       '125s',
     ]);
+    expect(buildAgyArgs(makeRequest({ prompt: 'hello' }), { effort: false })).not.toContain('--effort');
   });
 
   it('skips permissions only for the tool loop and passes -m through', () => {
@@ -129,8 +134,16 @@ describe('agy arguments', () => {
     expect(args).not.toContain('--print-timeout');
   });
 
-  it('as-configured keeps slash commands enabled', () => {
-    expect(buildAgyArgs(makeRequest({ asConfigured: true }))).not.toContain('--disable-slash-commands');
+  it('as-configured keeps slash commands and configured effort', () => {
+    const args = buildAgyArgs(makeRequest({ asConfigured: true }));
+    expect(args).not.toContain('--disable-slash-commands');
+    expect(args).not.toContain('--effort');
+  });
+
+  it('adjusts configured display model effort suffix when lean mode lowers effort', () => {
+    expect(applyAgyEffortLabel('Gemini 4 Neon (XHigh)', 'low')).toBe('Gemini 4 Neon (Low)');
+    expect(applyAgyEffortLabel('Orchestrator (Carbon)', 'low')).toBe('Orchestrator (Carbon)');
+    expect(applyAgyEffortLabel('Gemini 4 Neon (XHigh)', false)).toBe('Gemini 4 Neon (XHigh)');
   });
 
   it('reads the configured model from the settings file and tolerates a missing or broken one', () => {
@@ -167,7 +180,32 @@ describe('agy adapter process contract', () => {
     expect(chunks.find((c) => c.kind === 'init')?.model).toBe('Orchestrator (Carbon)');
     expect(visibleText(chunks)).toBe('PONG\n');
     expect(bin.invocations('agy-ok')[0]).toContain('--print-timeout 65s');
+    expect(bin.invocations('agy-ok')[0]).toContain('--effort low');
     expect(bin.invocations('agy-ok')[0]).not.toContain('--model');
+    expect(chunks.some((c) => c.kind === 'note' && c.text === AGY_LEAN_NOTE)).toBe(true);
+  });
+
+  it('falls back immediately without --effort when the model or CLI rejects it', async () => {
+    const settings = path.join(bin.dir, 'agy-orch.json');
+    fs.writeFileSync(settings, JSON.stringify({ model: 'Orchestrator (Neon)' }));
+    const script = bin.script(
+      'agy-no-effort',
+      'case " $* " in *" --effort "*) echo \'{"event":"result","result":{"status":"ERROR","error":"invalid model selection: --effort is not supported for model \\"gemini-pro-orchestrator-neon\\""}}\'; exit 1 ;; *) cat "$FIXTURES/agy-hidden-thinking.jsonl" ;; esac'
+    );
+    const adapter = createAgyAdapter(script, { settingsPath: settings });
+
+    const chunks = await collect(adapter.stream(makeRequest()));
+    expect(chunks.at(-1)?.kind).toBe('terminal');
+    expect(chunks.find((c) => c.kind === 'init')?.model).toBe('Orchestrator (Neon)');
+    expect(chunks.some((c) => c.kind === 'note' && c.text === AGY_LEAN_NOTE)).toBe(false);
+    expect(bin.invocations('agy-no-effort')).toHaveLength(2);
+    expect(bin.invocations('agy-no-effort')[0]).toContain('--effort low');
+    expect(bin.invocations('agy-no-effort')[1]).not.toContain('--effort');
+
+    // A second phase on the same adapter skips the rejected flag right away.
+    await collect(adapter.stream(makeRequest()));
+    expect(bin.invocations('agy-no-effort')).toHaveLength(3);
+    expect(bin.invocations('agy-no-effort')[2]).not.toContain('--effort');
   });
 
   it('fails with the CLI message for an invalid model', async () => {

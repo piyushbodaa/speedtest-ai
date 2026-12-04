@@ -37,7 +37,7 @@ export function buildPickerItems(targets: TargetInfo[], allTargets: TargetInfo[]
   if (allTargets.length > 0) {
     items.push({
       id: 'all',
-      name: 'ALL installed CLIs',
+      name: 'ALL ready CLIs',
       detail: `${allTargets.length} ${allTargets.length === 1 ? 'target' : 'targets'}, spends real model tokens`,
       selectable: true,
       ready: true,

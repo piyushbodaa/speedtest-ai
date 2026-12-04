@@ -433,7 +433,7 @@ export class RollingSpeedTracker {
       maxStallMs: gaps?.maxStallMs ?? null,
       shortOutput:
         this.phase === 'download' &&
-        (streamMs < SHORT_OUTPUT_MIN_STREAM_MS || outputTokens < SHORT_OUTPUT_MIN_TOKENS),
+        ((streaming && streamMs < SHORT_OUTPUT_MIN_STREAM_MS) || outputTokens < SHORT_OUTPUT_MIN_TOKENS),
       promptTokens: options.promptTokens ?? 0,
       toolCalls: this.toolCallCount,
       responseText: text,

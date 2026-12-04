@@ -108,6 +108,21 @@ describe('share card', () => {
     expect(renderLeaderboardSvg([results[0]], { version: 'v' })).toContain('Claude Code answers at 54.3 tok/s');
   });
 
+  it('keeps tok/s cleanly separated from the right status column and adapts subtitle for buffered runs', () => {
+    const buffered = makeResult({
+      targetId: 'opencode',
+      targetName: 'OpenCode',
+      model: 'default',
+      summary: { rankTps: 48.9, rankMetric: 'e2e', isBuffered: true, streaming: false, ttftMs: null, downloadDecodeTps: null, downloadE2eTps: 48.9 },
+    });
+    const svg = renderLeaderboardSvg([buffered], { version: 'v' });
+    const unitX = Number(svg.match(/x="(\d+)"[^>]*>tok\/s</)?.[1] ?? 0);
+    const noteX = Number(svg.match(/x="(\d+)"[^>]*>no live stream</)?.[1] ?? 0);
+    // "tok/s" at 15px mono is ~45px wide; "no live stream" right-aligned at 12px mono is ~101px wide.
+    expect(noteX - 105).toBeGreaterThan(unitX + 45);
+    expect(svg).toContain('end-to-end tokens per second (no live stream)');
+  });
+
   it('is well-formed and escapes whatever a CLI reports as its name or model', () => {
     const hostile = makeResult({ targetId: 'x', targetName: '</text><script>alert(1)</script>', model: 'a & b "c" <d>', summary: { rankTps: 10, ttftMs: 100 } });
     const svg = renderLeaderboardSvg([hostile], { version: 'v' });

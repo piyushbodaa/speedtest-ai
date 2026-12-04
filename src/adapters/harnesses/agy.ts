@@ -1,12 +1,18 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isTargetFailedError } from '../../core/errors.js';
 import type { AdapterInvokeRequest, AdapterStreamChunk, SpeedtestAdapter } from '../../types.js';
 import { runNdjsonHarness } from './run-ndjson-harness.js';
 import { asCount, asRecord, asText, cliFailure, sumCounts } from './shared-json-parser.js';
 
 /** Our phase timeout must fire first, so the CLI's own print timeout gets this much slack. */
 const PRINT_TIMEOUT_SLACK_S = 5;
+
+export const AGY_LEAN_NOTE = 'agy: lean mode runs with --effort low';
+
+const EFFORT_REJECTED_RE =
+  /--effort is not supported|flag provided but not defined:\s*-+effort|unknown flag:\s*--effort/i;
 
 export interface AgyParserOptions {
   /** Label used when the init event carries no model (agy only echoes an explicit --model). */
@@ -16,6 +22,11 @@ export interface AgyParserOptions {
 export interface AgyAdapterOptions {
   /** Antigravity CLI settings file; read only for the configured model's display name. */
   settingsPath?: string;
+}
+
+export interface AgyBuildArgsOptions {
+  /** Overrides reasoning effort in lean mode; pass false to omit --effort. */
+  effort?: string | false;
 }
 
 export function defaultAgySettingsPath(): string {
@@ -30,6 +41,13 @@ export function readAgyConfiguredModel(settingsPath = defaultAgySettingsPath()):
   } catch {
     return undefined;
   }
+}
+
+/** Reflects the lean `--effort low` override on a configured display name like "Gemini 4 Neon (XHigh)". */
+export function applyAgyEffortLabel(model: string | undefined, effort: string | false): string | undefined {
+  if (!model || !effort) return model;
+  const label = effort.charAt(0).toUpperCase() + effort.slice(1).toLowerCase();
+  return model.replace(/\s*\((?:Max|XHigh|High|Medium|Low|Minimal)\)$/i, ` (${label})`);
 }
 
 /**
@@ -112,9 +130,13 @@ export function createAgyEventParser(
   };
 }
 
-export function buildAgyArgs(req: AdapterInvokeRequest): string[] {
+export function buildAgyArgs(req: AdapterInvokeRequest, options: AgyBuildArgsOptions = {}): string[] {
   const args = ['-p', req.prompt, '--output-format', 'stream-json'];
-  if (!req.asConfigured) args.push('--disable-slash-commands');
+  if (!req.asConfigured) {
+    args.push('--disable-slash-commands');
+    const effort = options.effort === undefined ? 'low' : options.effort;
+    if (effort) args.push('--effort', effort);
+  }
   if (req.timeoutMs !== undefined && req.timeoutMs > 0) {
     // Go-style duration; keeps a permission prompt from hanging a headless run forever.
     args.push('--print-timeout', `${Math.ceil(req.timeoutMs / 1000) + PRINT_TIMEOUT_SLACK_S}s`);
@@ -126,6 +148,10 @@ export function buildAgyArgs(req: AdapterInvokeRequest): string[] {
 }
 
 export function createAgyAdapter(binaryPath = 'agy', options: AgyAdapterOptions = {}): SpeedtestAdapter {
+  // Set once agy refuses `--effort` (an older binary or a model without effort tiers), so later
+  // phases skip the rejected attempt.
+  let effortUnsupported = false;
+
   return {
     id: 'agy',
     name: 'Antigravity CLI',
@@ -134,15 +160,48 @@ export function createAgyAdapter(binaryPath = 'agy', options: AgyAdapterOptions 
     supportsToolLoop: true,
     toolLoopBypassesPermissions: true,
     async *stream(req: AdapterInvokeRequest): AsyncGenerator<AdapterStreamChunk, void, unknown> {
-      const fallbackModel =
-        req.model && req.model !== 'default' ? req.model : readAgyConfiguredModel(options.settingsPath);
-      yield* runNdjsonHarness({
-        binaryPath,
-        label: 'agy',
-        req,
-        createParser: () => createAgyEventParser({ fallbackModel }),
-        buildArgs: () => buildAgyArgs(req),
-      });
+      const explicitModel = req.model && req.model !== 'default' ? req.model : undefined;
+      const configuredModel = explicitModel ?? readAgyConfiguredModel(options.settingsPath);
+
+      const run = (effort: string | false) => {
+        const fallbackModel = explicitModel ?? applyAgyEffortLabel(configuredModel, effort);
+        return runNdjsonHarness({
+          binaryPath,
+          label: 'agy',
+          req,
+          createParser: () => createAgyEventParser({ fallbackModel }),
+          buildArgs: () => buildAgyArgs(req, { effort }),
+        });
+      };
+
+      if (req.asConfigured || effortUnsupported) {
+        yield* run(false);
+        return;
+      }
+
+      let sawContent = false;
+      let sentNote = false;
+      try {
+        for await (const chunk of run('low')) {
+          if (chunk.kind === 'text' || chunk.kind === 'thinking') sawContent = true;
+          if (!sentNote && (chunk.kind === 'init' || chunk.kind === 'terminal')) {
+            sentNote = true;
+            yield { kind: 'note', text: AGY_LEAN_NOTE };
+          }
+          yield chunk;
+        }
+        return;
+      } catch (err) {
+        const rejected =
+          !sawContent &&
+          !req.signal.aborted &&
+          isTargetFailedError(err) &&
+          EFFORT_REJECTED_RE.test(err.message);
+        if (!rejected) throw err;
+        effortUnsupported = true;
+      }
+
+      yield* run(false);
     },
   };
 }

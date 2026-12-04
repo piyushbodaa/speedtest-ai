@@ -5,7 +5,7 @@ agent CLIs installed on your machine (`claude`, `codex`, `agy`, `grok`, `muse`, 
 the same prompt, and reports a time to first token and a tokens-per-second figure that can be
 compared between them.
 
-Version 0.10.1. Linux, macOS and Windows. Node.js 20 or newer, no runtime dependencies.
+Version 0.11.0. Linux, macOS and Windows. Node.js 20 or newer, no runtime dependencies.
 
 > `all`, `run` and `compare` call the real CLIs with your accounts. They send real prompts and
 > **spend real model tokens**. `demo` and `detect` do not call any model.
@@ -188,9 +188,10 @@ How each verified CLI is slimmed down in lean mode:
 | --- | --- |
 | `claude` | `--safe-mode`: login and model kept; MCP servers, hooks and plugins off |
 | `codex` | plugins, apps, hooks, memories and your MCP servers disabled |
-| `agy` | empty temporary directory; its tool-loop phase needs `--allow-permission-bypass` and is skipped without it |
-| `grok` | tool list reduced to what the phase needs |
-| `muse` | empty preset, reminders disabled |
+| `agy` | `--disable-slash-commands --effort low` (falls back if the model has no effort setting); its tool-loop phase needs `--allow-permission-bypass` and is skipped without it |
+| `grok` | tool list reduced to what the phase needs, `--reasoning-effort low` |
+| `muse` | empty preset, reminders disabled, `--reasoning-effort low` |
+| `copilot` | built-in MCPs, custom instructions and auto-update disabled; tools narrowed to `view` |
 
 Experimental CLIs have no lean mode: they run in an empty temporary directory but with their own
 configuration, and their results are tagged `as-configured`.
@@ -203,16 +204,16 @@ model name in the result is the one the CLI reports.
 `speedtest detect` shows what is found on your machine and `speedtest --help` prints the
 full, current list.
 
-- **Verified** (tested against the real CLI): `claude`, `codex`, `agy`, `grok`, `muse`.
+- **Verified** (tested against the real CLI): `claude`, `codex`, `agy`, `grok`, `muse`, `copilot`.
   `codex` is driven through `codex app-server`, which streams; if that cannot start, the run falls
   back to `codex exec`, which is buffered, and says so.
-- **Experimental** (built from each tool's documented headless mode, not tested): `gemini`, `qwen`,
-  `opencode`, `kilo`, `cursor-agent`, `amp`, `copilot`, `crush`, `pi`, `omp`, `kiro-cli`, `goose`,
-  `droid`. At detection time the installed binary's own help is checked for the flags the adapter
+- **Experimental** (built from each tool's documented headless mode): `gemini`, `qwen`,
+  `opencode`, `kilo`, `cursor-agent`, `amp`, `crush`, `pi`, `omp`, `kiro-cli`, `goose`,
+  `droid`, `dsh`. At detection time the installed binary's own help is checked for the flags the adapter
   needs. If they are missing the CLI is listed as installed but unsupported and is not run.
   Results carry an `experimental` tag.
 - **Detect only** (no confirmed headless invocation yet): `aider`, `kimi`, `devin`, `commandcode`,
-  `freebuff`, `mcode`, `dsh`, `auggie`, `cline`.
+  `freebuff`, `mcode`, `auggie`, `cline`.
 - **Local runtimes**: `ollama:<model>`, `lmstudio:<model>`, when they are running.
 - **Cloud APIs**: `openai:<model>`, `anthropic:<model>`, `gemini-api:<model>`,
   `openrouter:<model>`, with the usual API key variable set, or any OpenAI-compatible endpoint with

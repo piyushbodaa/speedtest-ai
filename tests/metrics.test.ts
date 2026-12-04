@@ -328,6 +328,16 @@ describe('short output flag', () => {
     const fine = streamed({ firstAt: 100, count: 40, gapMs: 100, wordsEach: 5 }).finalize({ endMs: 0 });
     expect(fine.shortOutput).toBe(false);
     expect(fine.outputWords).toBe(200);
+
+    // A full-length buffered answer has streamMs === 0 by nature and must not be marked short.
+    const bufferedFull = new RollingSpeedTracker('download', 0);
+    bufferedFull.record({ kind: 'text', text: ' word'.repeat(400) }, 10_000);
+    expect(bufferedFull.finalize({ endMs: 10_000 }).shortOutput).toBe(false);
+
+    // A tiny buffered answer (< 150 tokens) is still short.
+    const bufferedTiny = new RollingSpeedTracker('download', 0);
+    bufferedTiny.record({ kind: 'text', text: ' word'.repeat(40) }, 2000);
+    expect(bufferedTiny.finalize({ endMs: 2000 }).shortOutput).toBe(true);
   });
 
   it('is only raised for the download phase', () => {

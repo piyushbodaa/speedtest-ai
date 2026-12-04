@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { classifyFailureKind, TargetFailedError } from '../../core/errors.js';
 import type { AdapterInvokeRequest, AdapterStreamChunk } from '../../types.js';
+import { VERSION } from '../../version.js';
+
 import type { HarnessIo } from './run-ndjson-harness.js';
 
 type Json = Record<string, any>;
@@ -10,7 +12,7 @@ type Json = Record<string, any>;
 /** `codex app-server` is marked experimental upstream; past this the adapter falls back to `codex exec`. */
 export const APP_SERVER_HANDSHAKE_TIMEOUT_MS = 10_000;
 
-const CLIENT_INFO = { name: 'speedtest-ai', title: 'speedtest-ai', version: '0.10.1' };
+const CLIENT_INFO = { name: 'speedtest-ai', title: 'speedtest-ai', version: VERSION };
 
 const REQUEST_ID = { initialize: 1, threadStart: 2, turnStart: 3 } as const;
 

@@ -388,6 +388,12 @@ describe('leaderboard', () => {
       .filter((l) => /^#\d/.test(l))
       .map((l) => l.split(/\s+/)[1].split(':')[0]);
     expect(order).toEqual(['muse', 'claude', 'agy', 'codex']);
+    // Buffered and slow-start bars are shaded (▒) rather than full blocks (█).
+    const codexLine = table.split('\n').find((l) => l.includes('codex:gpt-test')) ?? '';
+    const museLine = table.split('\n').find((l) => l.includes('muse:muse-spark')) ?? '';
+    expect(codexLine).toContain('▒');
+    expect(codexLine).not.toContain('█');
+    expect(museLine).toContain('█');
   });
 
   it('shows normalized tok/s, TTFT and every caveat tag', () => {

@@ -24,6 +24,7 @@ import {
   InterruptedError,
   isInterruptedError,
   isPhaseTimeoutError,
+  isTargetFailedError,
   PhaseTimeoutError,
   TargetFailedError,
   toTypedError,
@@ -338,7 +339,7 @@ function runErrorEvent(err: unknown, phase?: PhaseId): SpeedtestEvent {
     phase,
     error: typed.message,
     kind: errorKind(typed),
-    failureKind: typed instanceof TargetFailedError ? typed.kind : undefined,
+    failureKind: isTargetFailedError(typed) ? typed.kind : undefined,
   };
 }
 
@@ -464,11 +465,12 @@ async function* runOnce(
   const download = phaseResults.download!;
   const ping = phaseResults.ping;
 
-  // A long silent start is usually the model reasoning out of sight; say so when the CLI reports it.
-  const hiddenReasoning = download.reportedReasoningTokens ?? 0;
-  if (typeof download.ttftMs === 'number' && download.ttftMs >= SLOW_START_MS && hiddenReasoning >= 500) {
+  // A long silent start is usually the model reasoning before answering; say so when the CLI reports it.
+  const reasoning = download.reportedReasoningTokens ?? download.thinkingTokens ?? 0;
+  if (typeof download.ttftMs === 'number' && download.ttftMs >= SLOW_START_MS && reasoning >= 500) {
+    const kind = download.thinkingTokens === 0 ? 'hidden reasoning tokens' : 'reasoning tokens';
     pushUnique(notes, [
-      `${adapter.name}: the model spent ${hiddenReasoning} hidden reasoning tokens before its first visible token (${(download.ttftMs / 1000).toFixed(0)}s wait); a lighter model or lower reasoning effort will start sooner`,
+      `${adapter.name}: the model spent ${reasoning} ${kind} before its first visible token (${(download.ttftMs / 1000).toFixed(0)}s wait); a lighter model or lower reasoning effort will start sooner`,
     ]);
   }
   const upload = phaseResults.upload;
@@ -664,6 +666,11 @@ export function aggregateRuns(
   const representative = (sameKind.length > 0 ? sameKind : results).reduce((best, r) =>
     Math.abs(metricOf(r) - rankTps) < Math.abs(metricOf(best) - rankTps) ? r : best
   );
+  const repDownload = representative.phases.download!;
+  for (const key of ['reportedInputTokens', 'cachedInputTokens', 'reportedOutputTokens', 'reportedReasoningTokens'] as const) {
+    if (repDownload[key] !== undefined) summary[key] = repDownload[key];
+    else delete summary[key];
+  }
 
   return {
     ...first,
@@ -671,7 +678,7 @@ export function aggregateRuns(
     runs: results.length,
     aggregate,
     summary,
-    phases: { ...first.phases, download: representative.phases.download },
+    phases: { ...first.phases, download: repDownload },
     notes,
   };
 }

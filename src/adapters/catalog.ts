@@ -1,11 +1,35 @@
-import type { AuthState, SpeedtestAdapter, SupportTier, TargetCategory, TargetInfo } from '../types.js';
+import type { SpeedtestAdapter, SupportTier, TargetCategory, TargetInfo } from '../types.js';
+import {
+  type AuthProbe,
+  type AuthProbeOutput,
+  checkCopilotAuth,
+  checkCrushAuth,
+  checkDshAuth,
+  checkGeminiAuth,
+  checkGooseAuth,
+  checkMuseAuth,
+  checkQwenAuth,
+  type LocalAuthContext,
+  parseAmpAuth,
+  parseClaudeAuth,
+  parseCodexAuth,
+  parseCursorAuth,
+  parseGrokAuth,
+  parseKiroAuth,
+  parsePiAuth,
+} from './auth.js';
 import { createAgyAdapter } from './harnesses/agy.js';
 import { createClaudeAdapter } from './harnesses/claude.js';
 import { createCodexAdapter } from './harnesses/codex.js';
+import { createCopilotAdapter } from './harnesses/copilot.js';
+import { createDshAdapter } from './harnesses/dsh.js';
 import { createGrokAdapter } from './harnesses/grok.js';
 import { createMuseAdapter } from './harnesses/muse.js';
+import { createOpenCodeAdapter } from './harnesses/opencode.js';
 import { createTextStreamAdapter, type TextStreamArgContext } from './harnesses/text-stream.js';
 import { DEMO_PROFILE_NAMES } from './providers/demo.js';
+
+export type { AuthProbe, AuthProbeOutput, LocalAuthContext };
 
 /**
  * The single table behind detection, the adapter registry, the help text and the target list of
@@ -18,6 +42,9 @@ export type ParserKind =
   | 'agy-stream-json'
   | 'grok-streaming-json'
   | 'muse-jsonl'
+  | 'copilot-json'
+  | 'opencode-json'
+  | 'dsh-json'
   | 'plain-text'
   | 'none';
 
@@ -25,19 +52,6 @@ export type ParserKind =
 export interface CapabilityProbe {
   args: string[];
   requires: string[];
-}
-
-export interface AuthProbeOutput {
-  stdout: string;
-  stderr: string;
-  exitCode: number | null;
-}
-
-/** A free, token-less login check. Must return 'unknown' unless the output is unambiguous. */
-export interface AuthProbe {
-  args: string[];
-  interpret: (out: AuthProbeOutput) => AuthState;
-  loginHint: string;
 }
 
 export interface HarnessCreateContext {
@@ -77,29 +91,12 @@ export interface ProviderEntry {
   defaultBaseUrl?: string;
 }
 
-function parseClaudeAuth(out: AuthProbeOutput): AuthState {
-  try {
-    const data = JSON.parse(out.stdout) as { loggedIn?: unknown };
-    if (data.loggedIn === true) return 'ready';
-    if (data.loggedIn === false) return 'logged_out';
-  } catch {
-    // Not JSON: an older or newer CLI. Say nothing rather than guess.
-  }
-  return 'unknown';
-}
-
-function parseCodexAuth(out: AuthProbeOutput): AuthState {
-  const text = `${out.stdout}\n${out.stderr}`;
-  if (/not logged in/i.test(text)) return 'logged_out';
-  if (out.exitCode === 0 && /logged in/i.test(text)) return 'ready';
-  return 'unknown';
-}
-
 interface TextCliSpec {
   id: string;
   name: string;
   commands: string[];
   probe: CapabilityProbe;
+  auth?: AuthProbe;
   invocation: string;
   argv: (ctx: TextStreamArgContext) => string[];
   modelFlag?: string;
@@ -120,6 +117,7 @@ function textCli(spec: TextCliSpec): HarnessEntry {
     isolation: TEXT_ISOLATION,
     supportsToolLoop: false,
     capability: spec.probe,
+    auth: spec.auth,
     create: (binaryPath, ctx) =>
       createTextStreamAdapter({
         id: spec.id,
@@ -186,7 +184,7 @@ export const HARNESS_CATALOG: readonly HarnessEntry[] = [
     parser: 'agy-stream-json',
     terminal: 'successful `result` event',
     invocation: 'agy -p <prompt> --output-format stream-json',
-    isolation: 'empty temp cwd; the tool-loop phase needs --allow-permission-bypass and is skipped without it',
+    isolation: '--disable-slash-commands --effort low (falls back if unsupported); the tool-loop phase needs --allow-permission-bypass and is skipped without it',
     supportsToolLoop: true,
     create: (binaryPath) => createAgyAdapter(binaryPath),
   },
@@ -200,6 +198,7 @@ export const HARNESS_CATALOG: readonly HarnessEntry[] = [
     invocation: 'grok -p <prompt> --output-format streaming-messages-json --include-partial-messages',
     isolation: 'tool allow-list reduced to read_file; the tool-loop phase needs --allow-permission-bypass',
     supportsToolLoop: true,
+    auth: { args: ['whoami'], interpret: parseGrokAuth, loginHint: 'grok login' },
     create: (binaryPath) => createGrokAdapter(binaryPath),
   },
   {
@@ -212,7 +211,22 @@ export const HARNESS_CATALOG: readonly HarnessEntry[] = [
     invocation: 'muse exec --json -- <prompt>',
     isolation: 'empty preset, reminders disabled',
     supportsToolLoop: true,
+    auth: { checkLocal: checkMuseAuth, loginHint: 'muse login' },
     create: (binaryPath) => createMuseAdapter(binaryPath),
+  },
+  {
+    id: 'copilot',
+    name: 'GitHub Copilot CLI',
+    commands: ['copilot'],
+    tier: 'verified',
+    parser: 'copilot-json',
+    terminal: 'non-error `result` event (fallback plain text: exit code 0)',
+    invocation: 'copilot --output-format json --stream on --prompt <prompt>',
+    isolation: 'built-in MCPs, custom instructions and auto-update disabled; tools narrowed to view',
+    supportsToolLoop: false,
+    capability: { args: ['--help'], requires: ['--prompt'] },
+    auth: { checkLocal: checkCopilotAuth, loginHint: 'copilot login' },
+    create: (binaryPath, ctx) => createCopilotAdapter(binaryPath, { helpText: ctx.helpText }),
   },
 
   textCli({
@@ -220,6 +234,7 @@ export const HARNESS_CATALOG: readonly HarnessEntry[] = [
     name: 'Gemini CLI',
     commands: ['gemini'],
     probe: { args: ['--help'], requires: ['--prompt', '--model'] },
+    auth: { checkLocal: checkGeminiAuth, loginHint: 'gemini' },
     invocation: 'gemini [--model <m>] --prompt <prompt>',
     argv: (ctx) => [...model(ctx, '--model'), '--prompt', ctx.prompt],
     modelFlag: '--model',
@@ -229,19 +244,24 @@ export const HARNESS_CATALOG: readonly HarnessEntry[] = [
     name: 'Qwen Code',
     commands: ['qwen'],
     probe: { args: ['--help'], requires: ['--prompt', '--model'] },
+    auth: { checkLocal: checkQwenAuth, loginHint: 'qwen, then /auth' },
     invocation: 'qwen [--model <m>] --prompt <prompt>',
     argv: (ctx) => [...model(ctx, '--model'), '--prompt', ctx.prompt],
     modelFlag: '--model',
   }),
-  textCli({
+  {
     id: 'opencode',
     name: 'OpenCode',
     commands: ['opencode'],
-    probe: { args: ['run', '--help'], requires: ['message', '--model'] },
-    invocation: 'opencode run [--model <provider/model>] <prompt>',
-    argv: (ctx) => ['run', ...model(ctx, '--model'), ctx.prompt],
-    modelFlag: '--model',
-  }),
+    tier: 'experimental',
+    parser: 'opencode-json',
+    terminal: '`step_finish` event (fallback plain text: exit code 0)',
+    invocation: 'opencode run --format json [--archived] [--model <provider/model>] <prompt>',
+    isolation: TEXT_ISOLATION,
+    supportsToolLoop: false,
+    capability: { args: ['run', '--help'], requires: ['message', '--model'] },
+    create: (binaryPath, ctx) => createOpenCodeAdapter(binaryPath, { helpText: ctx.helpText }),
+  },
   textCli({
     id: 'kilo',
     name: 'Kilo Code CLI',
@@ -256,6 +276,7 @@ export const HARNESS_CATALOG: readonly HarnessEntry[] = [
     name: 'Cursor Agent CLI',
     commands: ['cursor-agent'],
     probe: { args: ['--help'], requires: ['--print', '--output-format'] },
+    auth: { args: ['status'], interpret: parseCursorAuth, loginHint: 'cursor-agent login' },
     invocation: 'cursor-agent --print --output-format text [--model <m>] <prompt>',
     argv: (ctx) => ['--print', '--output-format', 'text', ...model(ctx, '--model'), ctx.prompt],
     modelFlag: '--model',
@@ -265,21 +286,9 @@ export const HARNESS_CATALOG: readonly HarnessEntry[] = [
     name: 'Amp',
     commands: ['amp'],
     probe: { args: ['--help'], requires: ['--execute'] },
-    invocation: 'amp --execute <prompt>',
-    argv: (ctx) => ['--execute', ctx.prompt],
-  }),
-  textCli({
-    id: 'copilot',
-    name: 'GitHub Copilot CLI',
-    commands: ['copilot'],
-    probe: { args: ['--help'], requires: ['--prompt'] },
-    invocation: 'copilot [--silent] [--model <m>] --prompt <prompt>',
-    argv: (ctx) => [
-      ...(ctx.has('--silent') ? ['--silent'] : []),
-      ...model(ctx, '--model'),
-      '--prompt',
-      ctx.prompt,
-    ],
+    auth: { args: ['account', 'list'], interpret: parseAmpAuth, loginHint: 'amp login' },
+    invocation: 'amp [--model <provider/name>] --execute <prompt>',
+    argv: (ctx) => [...(ctx.model && ctx.has('--model') ? ['--model', ctx.model] : []), '--execute', ctx.prompt],
     modelFlag: '--model',
   }),
   textCli({
@@ -287,6 +296,7 @@ export const HARNESS_CATALOG: readonly HarnessEntry[] = [
     name: 'Crush',
     commands: ['crush'],
     probe: { args: ['run', '--help'], requires: ['--quiet'] },
+    auth: { checkLocal: checkCrushAuth, loginHint: 'crush' },
     invocation: 'crush run --quiet [--model <m>] <prompt>',
     argv: (ctx) => ['run', '--quiet', ...model(ctx, '--model'), ctx.prompt],
     modelFlag: '--model',
@@ -296,6 +306,7 @@ export const HARNESS_CATALOG: readonly HarnessEntry[] = [
     name: 'Pi Coding Agent',
     commands: ['pi'],
     probe: { args: ['--help'], requires: ['--print'] },
+    auth: { args: ['--list-models'], interpret: parsePiAuth, loginHint: 'pi, then /login' },
     invocation: 'pi --print [--no-session] [--model <m>] <prompt>',
     argv: (ctx) => [
       '--print',
@@ -310,6 +321,7 @@ export const HARNESS_CATALOG: readonly HarnessEntry[] = [
     name: 'Oh My Pi',
     commands: ['omp'],
     probe: { args: ['--help'], requires: ['--print'] },
+    auth: { args: ['--list-models'], interpret: parsePiAuth, loginHint: 'omp, then /login' },
     invocation: 'omp --print [--no-session] [--model <m>] <prompt>',
     argv: (ctx) => [
       '--print',
@@ -324,6 +336,7 @@ export const HARNESS_CATALOG: readonly HarnessEntry[] = [
     name: 'Kiro CLI',
     commands: ['kiro-cli'],
     probe: { args: ['chat', '--help'], requires: ['--no-interactive'] },
+    auth: { args: ['whoami'], interpret: parseKiroAuth, loginHint: 'kiro-cli login' },
     invocation: 'kiro-cli chat --no-interactive [--model <m>] <prompt>',
     argv: (ctx) => ['chat', '--no-interactive', ...model(ctx, '--model'), ctx.prompt],
     modelFlag: '--model',
@@ -334,6 +347,7 @@ export const HARNESS_CATALOG: readonly HarnessEntry[] = [
     name: 'Goose',
     commands: ['goose'],
     probe: { args: ['run', '--help'], requires: ['--text', '--no-session'] },
+    auth: { checkLocal: checkGooseAuth, loginHint: 'goose configure' },
     invocation: 'goose run --no-session [--quiet] [--model <m>] --text <prompt>',
     argv: (ctx) => [
       'run',
@@ -367,7 +381,20 @@ export const HARNESS_CATALOG: readonly HarnessEntry[] = [
   detectOnly('commandcode', 'Command Code', ['commandcode'], NO_HEADLESS_MODE),
   detectOnly('freebuff', 'Freebuff', ['freebuff'], NO_HEADLESS_MODE),
   detectOnly('mcode', 'MiniMax Code', ['mcode'], NO_HEADLESS_MODE),
-  detectOnly('dsh', 'DeepSeek CLI', ['dsh'], NO_HEADLESS_MODE),
+  {
+    id: 'dsh',
+    name: 'DeepSeek CLI',
+    commands: ['dsh'],
+    tier: 'experimental',
+    parser: 'dsh-json',
+    terminal: 'non-error `final` event',
+    invocation: 'dsh --profile headless --json <prompt>',
+    isolation: TEXT_ISOLATION,
+    supportsToolLoop: false,
+    capability: { args: ['--profile', 'headless', '--help'], requires: ['--json'] },
+    auth: { checkLocal: checkDshAuth, loginHint: 'export DEEPSEEK_API_KEY=...' },
+    create: (binaryPath) => createDshAdapter(binaryPath),
+  },
   detectOnly('auggie', 'Augment CLI', ['auggie'], NO_HEADLESS_MODE),
   detectOnly('cline', 'Cline CLI', ['cline'], NO_HEADLESS_MODE),
 ];
